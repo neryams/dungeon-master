@@ -12,7 +12,16 @@ import type {
   SpeechSettingsState,
   SpeechVoice,
 } from '#desktop/contracts';
-import { elements, node, errorMessage, resolveActiveMap } from './dom.js';
+import {
+  elements,
+  node,
+  errorMessage,
+  resolveActiveMap,
+  abilityModifier,
+  signedModifier,
+  formatSheetKey,
+  orderedAbilityEntries,
+} from './dom.js';
 import { markdownMessage } from './markdown.js';
 import { markerBadge } from './markers.js';
 import {
@@ -76,6 +85,11 @@ const tags = {
   'join-link': 'input',
   'join-open': 'button',
   'join-close': 'button',
+  'sheet-dialog': 'dialog',
+  'sheet-dialog-title': 'h2',
+  'sheet-dialog-select': 'select',
+  'sheet-dialog-close': 'button',
+  'sheet-dialog-body': 'div',
   welcome: 'main',
   'provider-status': 'span',
   provider: 'select',
@@ -228,6 +242,7 @@ let updateSequence = 0;
 let refreshQueued = false;
 let updateRefreshTimer: number | undefined;
 let mapRetryTimer: number | undefined;
+let sheetModalCharacterId: string | undefined;
 function scheduleRefresh() {
   if (updateRefreshTimer !== undefined) return;
   updateRefreshTimer = window.setTimeout(() => {
@@ -536,6 +551,7 @@ function renderParty() {
   $('party-count').textContent = String(members().length);
   if (!members().length) party.append(node('p', 'Ask the DM to add characters.', 'help'));
   for (const p of members()) {
+    const wrapper = node('div', undefined, 'party-member');
     const card = node('button', undefined, `party-card${p.id === selected ? ' selected' : ''}`);
     card.setAttribute('aria-pressed', String(p.id === selected));
     const avatar = markerBadge(p.marker, 'party-avatar');
@@ -552,21 +568,47 @@ function renderParty() {
     track.append(fill);
     card.append(stats, track);
     card.addEventListener('click', () => seat(p.id));
-    party.append(card);
+    const sheetBtn = node('button', undefined, 'quiet party-sheet-button');
+    sheetBtn.type = 'button';
+    sheetBtn.setAttribute('aria-label', `Open ${p.name} character sheet`);
+    sheetBtn.append(
+      node('span', 'Sheet'),
+      node('small', `${p.inventoryEntries} ${p.inventoryEntries === 1 ? 'item' : 'items'}`),
+    );
+    sheetBtn.addEventListener('click', () => openCharacterSheet(p.id));
+    wrapper.append(card, sheetBtn);
+    party.append(wrapper);
   }
   $('pass').disabled = !members().length;
   $('table-seat').setAttribute('aria-pressed', String(!selected));
   $('table-seat').title = 'Speak for the whole table';
 }
+type SheetSnapshot = PlayerView['sheets'][number];
+function itemMetaText(item: SheetSnapshot['inventory'][number]): string {
+  const parts = [item.item.quantity === 0 ? 'Depleted (×0)' : `×${item.item.quantity}`];
+  if (item.item.equipped) parts.push('equipped');
+  if (item.item.charges)
+    parts.push(`${item.item.charges.current}/${item.item.charges.max} charges`);
+  if (item.status) parts.push(item.status);
+  return parts.join(' · ');
+}
 function renderSheet() {
   const container = $('sheet');
   container.replaceChildren();
-  const sheet = state?.sheets?.find((s) => s.character.id === selected);
+  const sheet = state?.sheets?.find((s) => s.character.id === selected) ?? state?.sheets?.[0];
   if (!sheet) {
     container.append(node('p', 'Select a character to view their sheet.', 'help'));
     return;
   }
   const c = sheet.character.character;
+  const header = node('div', undefined, 'sheet-sidebar-header');
+  header.append(node('div', sheet.character.name, 'sheet-sidebar-name'));
+  const openBtn = node('button', 'Open full sheet', 'secondary wide');
+  openBtn.id = 'open-sheet-modal';
+  openBtn.type = 'button';
+  openBtn.addEventListener('click', () => openCharacterSheet(sheet.character.id));
+  header.append(openBtn);
+  container.append(header);
   section('Conditions', container, (e) =>
     e.append(
       node(
@@ -578,19 +620,44 @@ function renderSheet() {
     ),
   );
   section('Abilities', container, (e) => {
-    for (const [key, value] of Object.entries(c.abilities)) e.append(row(key.toUpperCase(), value));
+    for (const [key, value] of orderedAbilityEntries(c.abilities)) {
+      const tile = row(key.toUpperCase(), value);
+      tile.append(node('em', abilityModifier(value), 'ability-mod'));
+      e.append(tile);
+    }
     if (!Object.keys(c.abilities).length) e.append(node('p', 'Not recorded'));
   });
+  const saves = orderedAbilityEntries(c.saves);
+  if (saves.length) {
+    section('Saving throws', container, (e) => {
+      for (const [key, value] of saves) e.append(row(formatSheetKey(key), signedModifier(value)));
+    });
+  }
+  const skills = Object.entries(c.skills).sort(([a], [b]) => a.localeCompare(b));
+  if (skills.length) {
+    section('Skills', container, (e) => {
+      for (const [key, value] of skills) e.append(row(formatSheetKey(key), signedModifier(value)));
+    });
+  }
   section('Resources', container, (e) => {
     for (const [key, value] of Object.entries(c.resources))
-      e.append(row(key, `${value.current} / ${value.max}`));
+      e.append(row(formatSheetKey(key), `${value.current} / ${value.max}`));
     if (!Object.keys(c.resources).length) e.append(node('p', 'None recorded'));
   });
   section('Inventory', container, (e) => {
-    for (const item of sheet.inventory)
-      e.append(row(item.name, `×${item.item.quantity}${item.item.equipped ? ' · equipped' : ''}`));
+    for (const item of sheet.inventory) {
+      e.append(row(item.name, itemMetaText(item)));
+      if (item.description) e.append(node('div', item.description, 'sheet-item-note'));
+    }
     if (!sheet.inventory.length) e.append(node('p', 'Empty'));
   });
+  if (sheet.character.description) {
+    section('Spells & features', container, (e) => {
+      const details = markdownMessage(sheet.character.description);
+      details.classList.add('sheet-description');
+      e.append(details);
+    });
+  }
   section('Position', container, (e) => {
     for (const place of sheet.placements)
       e.append(
@@ -601,6 +668,257 @@ function renderSheet() {
       );
     if (!sheet.placements.length) e.append(node('p', 'Not placed'));
   });
+}
+function modalCard(title: string, content: (card: HTMLElement) => void): HTMLElement {
+  const card = node('section', undefined, 'sheet-modal-card');
+  card.append(node('h3', title));
+  content(card);
+  return card;
+}
+function vitalCard(label: string, value: string | number, detail?: string): HTMLElement {
+  const card = node('div', undefined, 'sheet-vital-card');
+  card.append(node('span', label), node('strong', value));
+  if (detail) card.append(node('small', detail));
+  return card;
+}
+function kvGrid(entries: [string, string][], emptyText: string): HTMLElement {
+  if (!entries.length) return node('p', emptyText, 'sheet-empty');
+  const grid = node('div', undefined, 'sheet-kv-grid');
+  for (const [label, value] of entries) {
+    const entry = node('div', undefined, 'sheet-kv-row');
+    entry.append(node('span', label), node('strong', value));
+    grid.append(entry);
+  }
+  return grid;
+}
+function openCharacterSheet(characterId?: string) {
+  const sheets = state?.sheets ?? [];
+  if (!sheets.length) return;
+  const fallback =
+    sheets.find((s) => s.character.id === selected)?.character.id ?? sheets[0].character.id;
+  sheetModalCharacterId =
+    characterId && sheets.some((s) => s.character.id === characterId) ? characterId : fallback;
+  renderCharacterSheetModal();
+  if (!$('sheet-dialog').open) $('sheet-dialog').showModal();
+}
+function renderCharacterSheetModal() {
+  const sheets = state?.sheets ?? [];
+  const select = $('sheet-dialog-select');
+  select.replaceChildren(
+    ...sheets.map((s) => {
+      const option = node('option', s.character.name);
+      option.value = s.character.id;
+      return option;
+    }),
+  );
+  if (!sheets.length) {
+    $('sheet-dialog-title').textContent = 'Character sheet';
+    $('sheet-dialog-body').replaceChildren(
+      node('p', 'No characters have been saved in this campaign yet.', 'sheet-empty'),
+    );
+    return;
+  }
+  const sheet =
+    sheets.find((s) => s.character.id === sheetModalCharacterId) ??
+    sheets.find((s) => s.character.id === selected) ??
+    sheets[0];
+  sheetModalCharacterId = sheet.character.id;
+  select.value = sheet.character.id;
+  $('sheet-dialog-title').textContent = sheet.character.name;
+
+  const c = sheet.character.character;
+  const body = $('sheet-dialog-body');
+  body.replaceChildren();
+
+  const vitals = node('div', undefined, 'sheet-vitals-grid');
+  vitals.append(
+    vitalCard(
+      'Hit points',
+      `${c.hp} / ${c.maxHp}`,
+      c.tempHp ? `+${c.tempHp} temporary HP` : undefined,
+    ),
+    vitalCard('Armor class', c.ac),
+    vitalCard('Proficiency', signedModifier(c.proficiency)),
+    vitalCard(
+      'Death saves',
+      `${c.deathSaves.successes}/3 · ${c.deathSaves.failures}/3`,
+      'Successes · Failures',
+    ),
+  );
+  body.append(vitals);
+
+  body.append(
+    modalCard('Conditions', (card) => {
+      const chips = node('div', undefined, 'sheet-chip-row');
+      if (c.conditions.length) {
+        for (const cond of c.conditions) {
+          chips.append(
+            node(
+              'span',
+              cond.name + (cond.duration ? ` · ${cond.duration}` : ''),
+              'sheet-chip accent',
+            ),
+          );
+        }
+      } else {
+        chips.append(node('span', 'No active conditions', 'sheet-chip muted'));
+      }
+      card.append(chips);
+    }),
+  );
+
+  body.append(
+    modalCard('Abilities', (card) => {
+      const entries = orderedAbilityEntries(c.abilities);
+      if (!entries.length) {
+        card.append(node('p', 'No ability scores recorded.', 'sheet-empty'));
+        return;
+      }
+      const grid = node('div', undefined, 'sheet-modal-abilities');
+      for (const [key, value] of entries) {
+        const tile = node('div', undefined, 'sheet-ability-tile');
+        tile.append(
+          node('span', key.toUpperCase()),
+          node('strong', value),
+          node('em', abilityModifier(value)),
+        );
+        grid.append(tile);
+      }
+      card.append(grid);
+    }),
+  );
+
+  const columns = node('div', undefined, 'sheet-modal-columns');
+  columns.append(
+    modalCard('Saving throws', (card) =>
+      card.append(
+        kvGrid(
+          orderedAbilityEntries(c.saves).map(([k, v]) => [formatSheetKey(k), signedModifier(v)]),
+          'No saving throws recorded.',
+        ),
+      ),
+    ),
+    modalCard('Skills', (card) =>
+      card.append(
+        kvGrid(
+          Object.entries(c.skills)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => [formatSheetKey(k), signedModifier(v)]),
+          'No skills recorded.',
+        ),
+      ),
+    ),
+  );
+  body.append(columns);
+
+  body.append(
+    modalCard('Resources & spell slots', (card) =>
+      card.append(
+        kvGrid(
+          Object.entries(c.resources).map(([k, v]) => [
+            formatSheetKey(k),
+            `${v.current} / ${v.max}`,
+          ]),
+          'No resources or spell slots recorded.',
+        ),
+      ),
+    ),
+  );
+
+  body.append(
+    modalCard('Spells, features & character details', (card) => {
+      if (sheet.character.description) {
+        const details = markdownMessage(sheet.character.description);
+        details.classList.add('sheet-description');
+        card.append(details);
+      } else {
+        card.append(
+          node('p', 'No spells, features, or character details recorded.', 'sheet-empty'),
+        );
+      }
+    }),
+  );
+
+  body.append(
+    modalCard(`Inventory (${sheet.inventory.length})`, (card) => {
+      if (!sheet.inventory.length) {
+        card.append(node('p', 'No items in inventory.', 'sheet-empty'));
+        return;
+      }
+      const list = node('div', undefined, 'sheet-inventory-list');
+      for (const item of sheet.inventory) {
+        const entry = node(
+          'div',
+          undefined,
+          `sheet-inventory-item${item.item.quantity === 0 ? ' depleted' : ''}`,
+        );
+        const head = node('div', undefined, 'sheet-inventory-head');
+        head.append(node('strong', item.name));
+        const tagsRow = node('div', undefined, 'sheet-inventory-tags');
+        tagsRow.append(
+          node(
+            'span',
+            item.item.quantity === 0 ? 'Depleted (×0)' : `×${item.item.quantity}`,
+            `sheet-chip${item.item.quantity === 0 ? ' muted' : ''}`,
+          ),
+        );
+        if (item.item.equipped) tagsRow.append(node('span', 'Equipped', 'sheet-chip accent'));
+        if (item.item.charges) {
+          tagsRow.append(
+            node(
+              'span',
+              `Charges ${item.item.charges.current}/${item.item.charges.max}`,
+              'sheet-chip',
+            ),
+          );
+        }
+        if (item.status) tagsRow.append(node('span', item.status, 'sheet-chip muted'));
+        head.append(tagsRow);
+        entry.append(head);
+        if (item.description) {
+          const desc = markdownMessage(item.description);
+          desc.classList.add('sheet-inventory-desc');
+          entry.append(desc);
+        }
+        list.append(entry);
+      }
+      card.append(list);
+    }),
+  );
+
+  const footerCols = node('div', undefined, 'sheet-modal-columns');
+  footerCols.append(
+    modalCard('Positions', (card) => {
+      if (!sheet.placements.length) {
+        card.append(node('p', 'No visible saved placement.', 'sheet-empty'));
+        return;
+      }
+      const list = node('div', undefined, 'sheet-inventory-list');
+      for (const place of sheet.placements) {
+        const where = place.nodeLabel ?? `${place.position.x ?? 0}, ${place.position.y ?? 0}`;
+        const line = `${place.mapName} (${place.level}): ${where}${place.location && place.location.name !== place.nodeLabel ? ` · ${place.location.name}` : ''}`;
+        list.append(node('p', line, 'sheet-status-line'));
+      }
+      card.append(list);
+    }),
+  );
+  if (sheet.character.relationships.length) {
+    footerCols.append(
+      modalCard('Relationships', (card) => {
+        const nameById = new Map(sheets.map((s) => [s.character.id, s.character.name]));
+        card.append(
+          kvGrid(
+            sheet.character.relationships.map((rel) => [
+              nameById.get(rel.target) ?? rel.target,
+              rel.description,
+            ]),
+            'None recorded.',
+          ),
+        );
+      }),
+    );
+  }
+  body.append(footerCols);
 }
 function renderQuests() {
   const container = $('quests');
@@ -1007,6 +1325,7 @@ function renderState() {
           ),
         );
     }
+    if ($('sheet-dialog').open) renderCharacterSheetModal();
   }
   renderTranscript();
   narration.observe(narrationSnapshot(state));
@@ -1182,6 +1501,8 @@ export function showCampaign(snapshot: DesktopSnapshot) {
   diceFeedback.reset(snapshot.activity?.rolls ?? []);
   state = snapshot;
   selected = undefined;
+  sheetModalCharacterId = undefined;
+  if ($('sheet-dialog').open) $('sheet-dialog').close();
   shownRevision = -1;
   transcriptKey = '';
   mapKey = '';
@@ -1582,6 +1903,8 @@ on('recent', async () => {
 });
 on('campaigns', async () => {
   ++viewGeneration;
+  if ($('sheet-dialog').open) $('sheet-dialog').close();
+  sheetModalCharacterId = undefined;
   narration.leave();
   diceFeedback.cancel();
   resolvingSince = undefined;
@@ -1651,6 +1974,14 @@ on('quest-tab', () => {
   $('quests').hidden = false;
   $('quest-tab').classList.add('active');
   $('sheet-tab').classList.remove('active');
+});
+on('sheet-dialog-close', () => $('sheet-dialog').close());
+$('sheet-dialog-select').addEventListener('change', () => {
+  sheetModalCharacterId = $('sheet-dialog-select').value;
+  renderCharacterSheetModal();
+});
+$('sheet-dialog').addEventListener('click', (event) => {
+  if (event.target === $('sheet-dialog')) $('sheet-dialog').close();
 });
 $('name').addEventListener('input', () => {
   $('slug').value = $('name')
