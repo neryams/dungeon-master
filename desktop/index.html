@@ -123,6 +123,21 @@
         <button id="join-open">Join</button><button id="join-close">Cancel</button>
       </div>
     </dialog>
+    <dialog id="sheet-dialog" aria-labelledby="sheet-dialog-title">
+      <div class="sheet-dialog-header">
+        <div>
+          <span class="eyebrow">CHARACTER SHEET</span>
+          <h2 id="sheet-dialog-title">Character sheet</h2>
+        </div>
+        <div class="sheet-dialog-controls">
+          <label class="sheet-dialog-picker" for="sheet-dialog-select"
+            >Character<select id="sheet-dialog-select" aria-label="Character sheet"></select
+          ></label>
+          <button id="sheet-dialog-close" class="quiet" type="button">Close</button>
+        </div>
+      </div>
+      <div id="sheet-dialog-body"></div>
+    </dialog>
     <main id="welcome">
       <section class="connection-setup" aria-label="Connection and campaigns">
         <div class="setup-heading">

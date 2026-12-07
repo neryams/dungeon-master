@@ -425,6 +425,9 @@ summary {
   font-size: 11px;
   color: #c1c8aa;
 }
+.party-member {
+  margin-bottom: 8px;
+}
 .party-card {
   display: grid;
   grid-template-columns: 32px 1fr;
@@ -432,14 +435,37 @@ summary {
   width: 100%;
   text-align: left;
   border: 1px solid #4d5841;
+  border-radius: 4px 4px 0 0;
   padding: 11px;
-  margin-bottom: 8px;
   background: #1a231e55;
 }
 .party-card.selected {
   border-color: #c6b477;
   background: linear-gradient(110deg, #66714b55, #343d2e);
   box-shadow: inset 3px 0 #c6b477;
+}
+.party-sheet-button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  font-size: 11px;
+  border: 1px solid #4d5841;
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+  background: #171f1a;
+  color: var(--accent);
+}
+.party-sheet-button small {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.party-sheet-button:hover {
+  background: #d2b97918;
+  border-color: #d2b97955;
 }
 .party-avatar {
   grid-row: 1 / 4;
@@ -560,6 +586,22 @@ summary {
   margin: 0 0 18px;
   font-size: 12px;
 }
+.sheet-sidebar-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.sheet-sidebar-name {
+  font-family: Georgia, serif;
+  font-size: 14px;
+  color: var(--ink);
+}
+#open-sheet-modal {
+  margin-top: 0;
+  font-size: 11px;
+  padding: 7px 10px;
+}
 .sheet-section {
   margin-bottom: 20px;
 }
@@ -585,6 +627,15 @@ summary {
 }
 .sheet-row small {
   color: var(--muted);
+  text-align: right;
+}
+.sheet-item-note {
+  padding: 0 0 8px;
+  border-bottom: 1px solid #d2b9790c;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .sheet-section.abilities {
   display: grid;
@@ -598,7 +649,7 @@ summary {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   border: 1px solid #556044;
   background: #19221c44;
   border-radius: 3px;
@@ -612,6 +663,12 @@ summary {
   font-size: 17px;
   font-family: Georgia, serif;
   color: var(--ink);
+  text-align: center;
+}
+.abilities .sheet-row .ability-mod {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--accent);
 }
 .map-pane {
   display: flex;
