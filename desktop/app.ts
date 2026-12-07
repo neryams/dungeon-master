@@ -243,6 +243,18 @@ let refreshQueued = false;
 let updateRefreshTimer: number | undefined;
 let mapRetryTimer: number | undefined;
 let sheetModalCharacterId: string | undefined;
+interface TranscriptItem {
+  key: string;
+  revision: number;
+  order: number;
+  create: () => HTMLElement;
+}
+let transcriptItems: TranscriptItem[] = [];
+const transcriptNodes = new Map<string, HTMLElement>();
+const transcriptHeights = new Map<string, number>();
+let transcriptWidth = 0;
+let renderedRange = { start: -1, end: -1, key: '' };
+const TRANSCRIPT_ESTIMATED_HEIGHT = 96;
 function scheduleRefresh() {
   if (updateRefreshTimer !== undefined) return;
   updateRefreshTimer = window.setTimeout(() => {
@@ -941,6 +953,126 @@ function resumableTurn() {
         turn.status === 'interrupted' && !turn.messages.some((m) => m.delivery !== 'progress'),
     );
 }
+function measureOuterHeight(element: HTMLElement): number {
+  const style = getComputedStyle(element);
+  return (
+    element.getBoundingClientRect().height +
+    (parseFloat(style.marginTop) || 0) +
+    (parseFloat(style.marginBottom) || 0)
+  );
+}
+function getOrCreateTranscriptNode(item: TranscriptItem): HTMLElement {
+  let element = transcriptNodes.get(item.key);
+  if (!element) {
+    element = item.create();
+    transcriptNodes.set(item.key, element);
+  }
+  return element;
+}
+function totalTranscriptHeight(): number {
+  let total = 0;
+  for (const item of transcriptItems) {
+    total += transcriptHeights.get(item.key) ?? TRANSCRIPT_ESTIMATED_HEIGHT;
+  }
+  return total;
+}
+function setTranscriptScrollTop(log: HTMLElement, top: number) {
+  log.style.scrollBehavior = 'auto';
+  log.scrollTop = top;
+  log.style.scrollBehavior = '';
+}
+function measureUnmeasuredTranscriptItems(log: HTMLElement) {
+  if (log.clientWidth <= 0 || log.clientHeight <= 0) return;
+  const unmeasured = transcriptItems.filter((item) => !transcriptHeights.has(item.key));
+  if (!unmeasured.length) return;
+  const elementsToMeasure = unmeasured.map(getOrCreateTranscriptNode);
+  log.append(...elementsToMeasure);
+  for (let i = 0; i < unmeasured.length; i++) {
+    transcriptHeights.set(unmeasured[i].key, measureOuterHeight(elementsToMeasure[i]));
+  }
+}
+function updateTranscriptViewport(force = false, stickToBottom = false) {
+  if (!transcriptItems.length) return;
+  const log = $('transcript');
+  const viewportHeight = log.clientHeight || 400;
+  const overscan = Math.max(600, viewportHeight * 1.5);
+  const previousScrollTop = log.scrollTop;
+  const anchorTop = stickToBottom
+    ? Math.max(0, totalTranscriptHeight() - viewportHeight)
+    : previousScrollTop;
+  const viewTop = Math.max(0, anchorTop - overscan);
+  const viewBottom = anchorTop + viewportHeight + overscan;
+
+  let cursor = 0;
+  let start = -1;
+  let end = transcriptItems.length;
+  let topSpacerHeight = 0;
+  for (let i = 0; i < transcriptItems.length; i++) {
+    const height = transcriptHeights.get(transcriptItems[i].key) ?? TRANSCRIPT_ESTIMATED_HEIGHT;
+    const next = cursor + height;
+    if (start === -1 && next >= viewTop) {
+      start = i;
+      topSpacerHeight = cursor;
+    }
+    if (start !== -1 && cursor > viewBottom) {
+      end = i;
+      break;
+    }
+    cursor = next;
+  }
+  if (start === -1) {
+    start = transcriptItems.length - 1;
+    const lastHeight =
+      transcriptHeights.get(transcriptItems[start].key) ?? TRANSCRIPT_ESTIMATED_HEIGHT;
+    topSpacerHeight = Math.max(0, cursor - lastHeight);
+  }
+  let bottomSpacerHeight = 0;
+  for (let i = end; i < transcriptItems.length; i++) {
+    bottomSpacerHeight +=
+      transcriptHeights.get(transcriptItems[i].key) ?? TRANSCRIPT_ESTIMATED_HEIGHT;
+  }
+
+  if (
+    !force &&
+    renderedRange.start === start &&
+    renderedRange.end === end &&
+    renderedRange.key === transcriptKey
+  ) {
+    if (stickToBottom) setTranscriptScrollTop(log, log.scrollHeight);
+    return;
+  }
+
+  renderedRange = { start, end, key: transcriptKey };
+  const children: HTMLElement[] = [];
+  if (topSpacerHeight > 0) {
+    const topSpacer = node('div', undefined, 'transcript-spacer');
+    topSpacer.dataset.spacer = 'top';
+    topSpacer.setAttribute('aria-hidden', 'true');
+    topSpacer.style.height = `${topSpacerHeight}px`;
+    children.push(topSpacer);
+  }
+  for (let i = start; i < end; i++) {
+    children.push(getOrCreateTranscriptNode(transcriptItems[i]));
+  }
+  if (bottomSpacerHeight > 0) {
+    const bottomSpacer = node('div', undefined, 'transcript-spacer');
+    bottomSpacer.dataset.spacer = 'bottom';
+    bottomSpacer.setAttribute('aria-hidden', 'true');
+    bottomSpacer.style.height = `${bottomSpacerHeight}px`;
+    children.push(bottomSpacer);
+  }
+  log.replaceChildren(...children);
+  renderNarration();
+  setTranscriptScrollTop(log, stickToBottom ? log.scrollHeight : previousScrollTop);
+}
+function scrollTranscriptToBottom() {
+  const log = $('transcript');
+  if (!transcriptItems.length) {
+    log.scrollTop = log.scrollHeight;
+    return;
+  }
+  updateTranscriptViewport(false, true);
+}
 function renderTranscript() {
   const key = JSON.stringify([
     state.reviewMode,
@@ -953,6 +1085,10 @@ function renderTranscript() {
   transcriptKey = key;
   const log = $('transcript');
   if (!state.table?.length && !state.rollHistory?.length) {
+    transcriptItems = [];
+    transcriptNodes.clear();
+    transcriptHeights.clear();
+    renderedRange = { start: -1, end: -1, key: transcriptKey };
     log.replaceChildren(
       node(
         'p',
@@ -965,7 +1101,6 @@ function renderTranscript() {
     return;
   }
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
-  log.replaceChildren();
   function message(speaker: string, text: string, revision: number, player = false) {
     const article = node('article', undefined, `message${player ? ' player' : ''}`);
     const label = node('div', undefined, 'message-label');
@@ -973,21 +1108,24 @@ function renderTranscript() {
     const body = markdownMessage(text);
     body.classList.add('message-text');
     article.append(label, body);
-    log.append(article);
     return article;
   }
-  const items: { revision: number; order: number; render: () => void }[] = [];
+  const items: TranscriptItem[] = [];
+  const busy = submitting || state.stage === 'connecting' || state.stage === 'resolving';
+  const modeKey = state.reviewMode === 'setup' ? 'setup' : 'play';
   for (const turn of state.table) {
     items.push({
+      key: `turn:${turn.id}:player:${turn.revision}:${turn.speaker}:${turn.text.length}`,
       revision: turn.revision,
       order: 0,
-      render: () => message(turn.speaker, turn.text, turn.revision, true),
+      create: () => message(turn.speaker, turn.text, turn.revision, true),
     });
     for (const m of turn.messages)
       items.push({
+        key: `turn:${turn.id}:msg:${m.revision}:${m.delivery ?? 'response'}:${modeKey}:${m.text.length}`,
         revision: m.revision,
         order: 1,
-        render: () => {
+        create: () => {
           const article = message(
             m.delivery === 'progress' ? 'Dungeon Master · in progress' : 'Dungeon Master',
             m.text,
@@ -1015,36 +1153,57 @@ function renderTranscript() {
             });
             article.append(button);
           }
+          return article;
         },
       });
-    if (turn.status === 'interrupted')
+    if (turn.status === 'interrupted') {
+      const resumable = !turn.messages.some((m) => m.delivery !== 'progress');
       items.push({
+        key: `turn:${turn.id}:interrupted:${turn.revision}:${resumable ? 'resumable' : 'plain'}:${busy ? 'busy' : 'idle'}`,
         revision: turn.revision,
         order: 2,
-        render: () => {
+        create: () => {
           const row = node(
             'p',
             'Turn interrupted · Check saved outcomes before continuing.',
             'interrupted',
           );
-          if (!turn.messages.some((m) => m.delivery !== 'progress')) {
+          if (resumable) {
             const btn = node('button', 'Resume turn', 'secondary resume-turn-button');
             btn.type = 'button';
             btn.dataset.requestId = turn.id;
-            btn.disabled =
-              submitting || state.stage === 'connecting' || state.stage === 'resolving';
+            btn.disabled = busy;
             btn.addEventListener('click', () => void resumeTurn(turn.id));
             row.append(' ', btn);
           }
-          log.append(row);
+          return row;
         },
       });
+    }
   }
   for (const roll of state.rollHistory ?? [])
-    items.push({ revision: roll.revision, order: 3, render: () => log.append(rollCard(roll)) });
+    items.push({
+      key: `roll:${roll.id}:${roll.revision}`,
+      revision: roll.revision,
+      order: 3,
+      create: () => rollCard(roll),
+    });
   items.sort((a, b) => a.revision - b.revision || a.order - b.order);
-  for (const item of items) item.render();
-  if (nearBottom) log.scrollTop = log.scrollHeight;
+
+  const activeKeys = new Set(items.map((item) => item.key));
+  for (const cachedKey of transcriptNodes.keys()) {
+    if (!activeKeys.has(cachedKey)) transcriptNodes.delete(cachedKey);
+  }
+  for (const cachedKey of transcriptHeights.keys()) {
+    if (!activeKeys.has(cachedKey)) transcriptHeights.delete(cachedKey);
+  }
+  transcriptItems = items;
+  if (log.clientWidth > 0 && log.clientWidth !== transcriptWidth) {
+    transcriptHeights.clear();
+    transcriptWidth = log.clientWidth;
+  }
+  measureUnmeasuredTranscriptItems(log);
+  updateTranscriptViewport(true, nearBottom);
 }
 function mapDimensions(map?: PlayerView['maps'][number]) {
   const size = $('map-size').value;
@@ -1505,6 +1664,11 @@ export function showCampaign(snapshot: DesktopSnapshot) {
   if ($('sheet-dialog').open) $('sheet-dialog').close();
   shownRevision = -1;
   transcriptKey = '';
+  transcriptItems = [];
+  transcriptNodes.clear();
+  transcriptHeights.clear();
+  transcriptWidth = 0;
+  renderedRange = { start: -1, end: -1, key: '' };
   mapKey = '';
   selectedMap = '';
   lastSceneMap = undefined;
@@ -1940,7 +2104,7 @@ async function resumeTurn(requestId?: string) {
     void refresh();
     await pending;
     await refresh();
-    $('transcript').scrollTop = $('transcript').scrollHeight;
+    scrollTranscriptToBottom();
   } catch (e) {
     notice(e);
   } finally {
@@ -2030,7 +2194,7 @@ $('action-form').addEventListener('submit', async (event) => {
     pendingSubmission = undefined;
     $('action').value = '';
     await refresh();
-    $('transcript').scrollTop = $('transcript').scrollHeight;
+    scrollTranscriptToBottom();
   } catch (e) {
     notice(e);
   } finally {
@@ -2101,8 +2265,27 @@ on('narration-mute', () => {
   saveNarration();
 });
 on('narration-skip', () => narration.skip());
+$('transcript').addEventListener('scroll', () => {
+  updateTranscriptViewport();
+});
+const transcriptResizeObserver = new ResizeObserver(() => {
+  if ($('play').hidden || !transcriptItems.length) return;
+  const log = $('transcript');
+  if (log.clientWidth <= 0 || log.clientHeight <= 0) return;
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
+  if (log.clientWidth !== transcriptWidth) {
+    transcriptHeights.clear();
+    transcriptWidth = log.clientWidth;
+    measureUnmeasuredTranscriptItems(log);
+    updateTranscriptViewport(true, nearBottom);
+  } else {
+    updateTranscriptViewport(false, nearBottom);
+  }
+});
+transcriptResizeObserver.observe($('transcript'));
 window.addEventListener('beforeunload', () => {
   unsubscribeUpdates();
+  transcriptResizeObserver.disconnect();
   if (mapRetryTimer !== undefined) window.clearTimeout(mapRetryTimer);
   if (updateRefreshTimer !== undefined) window.clearTimeout(updateRefreshTimer);
   diceFeedback.cancel();
