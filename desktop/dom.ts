@@ -53,3 +53,27 @@ export function resolveActiveMap(
   else if (!has(selectedMap)) selectedMap = sceneMap ?? partyMap ?? state.maps[0]?.id ?? '';
   return { selectedMap, lastSceneMap: sceneMap, lastPartyMap: partyMap };
 }
+const ABILITY_ORDER = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
+const ABILITY_SET = new Set<string>(ABILITY_ORDER);
+export function signedModifier(value: number): string {
+  return value >= 0 ? `+${value}` : String(value);
+}
+export function abilityModifier(score: number): string {
+  return signedModifier(Math.floor((score - 10) / 2));
+}
+export function formatSheetKey(key: string): string {
+  if (ABILITY_SET.has(key.toLowerCase())) return key.toUpperCase();
+  const clean = key.replace(/[_-]+/g, ' ').trim();
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : key;
+}
+export function orderedAbilityEntries(record: Record<string, number>): [string, number][] {
+  const rank = new Map<string, number>(ABILITY_ORDER.map((key, index) => [key, index]));
+  return Object.entries(record).sort(([a], [b]) => {
+    const ra = rank.get(a.toLowerCase());
+    const rb = rank.get(b.toLowerCase());
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return a.localeCompare(b);
+  });
+}

@@ -5,7 +5,16 @@ import type {
   IntentInput,
   MapInput,
 } from '#desktop/contracts';
-import { elements, node, errorMessage, resolveActiveMap } from './dom.js';
+import {
+  elements,
+  node,
+  errorMessage,
+  resolveActiveMap,
+  abilityModifier,
+  signedModifier,
+  formatSheetKey,
+  orderedAbilityEntries,
+} from './dom.js';
 import { markdownMessage } from './markdown.js';
 import { rollCard } from './roll-cards.js';
 import { DicePromptSound } from './dice-prompt-sound.js';
@@ -376,29 +385,51 @@ function render() {
       ['HP', `${c.hp} / ${c.maxHp}`],
       ['Temporary HP', c.tempHp],
       ['Armor class', c.ac],
-      ['Proficiency', c.proficiency],
+      ['Proficiency', signedModifier(c.proficiency)],
       ['Death saves', `${c.deathSaves.successes} successes · ${c.deathSaves.failures} failures`],
     ]);
     section(
       'Abilities',
-      Object.entries(c.abilities).map(([k, v]) => [k.toUpperCase(), v]),
+      orderedAbilityEntries(c.abilities).map(([k, v]) => [
+        k.toUpperCase(),
+        `${v} (${abilityModifier(v)})`,
+      ]),
     );
-    section('Saving throws', Object.entries(c.saves));
-    section('Skills', Object.entries(c.skills));
+    section(
+      'Saving throws',
+      orderedAbilityEntries(c.saves).map(([k, v]) => [formatSheetKey(k), signedModifier(v)]),
+    );
+    section(
+      'Skills',
+      Object.entries(c.skills)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [formatSheetKey(k), signedModifier(v)]),
+    );
     section(
       'Conditions',
-      c.conditions.map((c) => [c.name, c.duration ?? 'Active']),
+      c.conditions.map((cond) => [cond.name, cond.duration ?? 'Active']),
     );
     section(
       'Resources',
-      Object.entries(c.resources).map(([k, v]) => [k, `${v.current} / ${v.max}`]),
+      Object.entries(c.resources).map(([k, v]) => [formatSheetKey(k), `${v.current} / ${v.max}`]),
+    );
+    $('sheet-content').append(el('h2', 'Spells, features & details'));
+    $('sheet-content').append(
+      sheet.character.description
+        ? markdownMessage(sheet.character.description)
+        : el('p', 'None recorded'),
     );
     section(
       'Inventory',
-      sheet.inventory.map((i) => [
-        i.name,
-        `×${i.item.quantity}${i.item.equipped ? ' · equipped' : ''}`,
-      ]),
+      sheet.inventory.map((i) => {
+        const meta = [
+          i.item.quantity === 0 ? 'Depleted (×0)' : `×${i.item.quantity}`,
+          ...(i.item.equipped ? ['equipped'] : []),
+          ...(i.item.charges ? [`charges ${i.item.charges.current}/${i.item.charges.max}`] : []),
+          ...(i.status ? [i.status] : []),
+        ].join(' · ');
+        return [i.name, `${meta}${i.description ? ` — ${i.description}` : ''}`];
+      }),
     );
     section(
       'Positions',

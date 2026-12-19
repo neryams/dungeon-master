@@ -82,6 +82,18 @@ test(
   async (t) => {
     const { store, service } = await fixture(t);
     const example = JSON.parse(await readFile('examples/lantern-ford.json', 'utf8'));
+    const maraChange = example.changes.find(
+      (c) => c.type === 'put_entity' && c.entity.id === 'mara',
+    );
+    maraChange.entity.description =
+      'Level 2 Elf Ranger. Cantrips: Guidance. Prepared Spells: Hunter’s Mark, Goodberry. Feature: Favored Enemy.';
+    maraChange.entity.character.saves = { str: 3, dex: 5 };
+    maraChange.entity.character.skills = { perception: 3, stealth: 5 };
+    const potionChange = example.changes.find(
+      (c) => c.type === 'put_entity' && c.entity.id === 'potion',
+    );
+    potionChange.entity.description = 'Restores 2d4+2 HP when drunk as a Bonus Action.';
+    potionChange.entity.item.charges = { current: 1, max: 1 };
     await apply(service, example.changes);
     const mapEntity = structuredClone(example.bridgeMap);
     const landmarkCells = [
@@ -488,6 +500,8 @@ The boards creak.
     assert.match(await page.locator('#transcript').innerText(), /unsafe link/);
     assert.equal(await page.evaluate(() => window.UNSAFE), undefined);
     assert.doesNotMatch(await page.locator('body').innerText(), /stranded keeper|stranded child/);
+    assert.match(await page.locator('#sheet').innerText(), /Healing potion/);
+    assert.equal(await page.locator('#open-sheet-modal').isVisible(), true);
     await page.locator('#party button').first().click();
     assert.match(await page.locator('#acting-as').innerText(), /Mara/);
     assert.match(await page.locator('#sheet').innerText(), /Healing potion/);
@@ -688,6 +702,59 @@ The boards creak.
     const sendBounds = await page.locator('#send').boundingBox();
     assert.ok(sendBounds.y + sendBounds.height <= (await page.evaluate(() => innerHeight)));
     await page.screenshot({ path: join(artifacts, 'compact.png') });
+
+    await page.locator('#party .party-sheet-button').first().click();
+    await page.locator('#sheet-dialog[open]').waitFor();
+    const sheetDialogLayout = await page.evaluate(() => {
+      const dialog = document.querySelector('#sheet-dialog');
+      const bounds = dialog.getBoundingClientRect();
+      return {
+        viewportWidth: innerWidth,
+        pageScrollWidth: document.documentElement.scrollWidth,
+        dialogLeft: bounds.left,
+        dialogRight: bounds.right,
+        dialogClientWidth: dialog.clientWidth,
+        dialogScrollWidth: dialog.scrollWidth,
+      };
+    });
+    assert.ok(
+      sheetDialogLayout.pageScrollWidth <= sheetDialogLayout.viewportWidth,
+      `Page has horizontal overflow with sheet dialog open: ${JSON.stringify(sheetDialogLayout)}`,
+    );
+    assert.ok(
+      sheetDialogLayout.dialogLeft >= 0 &&
+        sheetDialogLayout.dialogRight <= sheetDialogLayout.viewportWidth,
+      `Sheet dialog exceeds viewport at minimum size: ${JSON.stringify(sheetDialogLayout)}`,
+    );
+    assert.ok(
+      sheetDialogLayout.dialogScrollWidth <= sheetDialogLayout.dialogClientWidth,
+      `Sheet dialog has horizontal overflow at minimum size: ${JSON.stringify(sheetDialogLayout)}`,
+    );
+    const sheetModalText = await page.locator('#sheet-dialog').innerText();
+    assert.match(sheetModalText, /Mara/);
+    assert.match(sheetModalText, /Conditions[\s\S]*No active conditions/i);
+    assert.match(sheetModalText, /9 \/ 12/);
+    assert.match(sheetModalText, /16[\s\S]*\+3/);
+    assert.match(sheetModalText, /Cantrips: Guidance/);
+    assert.match(sheetModalText, /Hunter’s Mark, Goodberry/);
+    assert.match(sheetModalText, /Perception[\s\S]*\+3/);
+    assert.match(sheetModalText, /Stealth[\s\S]*\+5/);
+    assert.match(sheetModalText, /Hit dice[\s\S]*1 \/ 1/);
+    assert.match(sheetModalText, /Healing potion/);
+    assert.match(sheetModalText, /Charges 1\/1/);
+    assert.match(sheetModalText, /Restores 2d4\+2 HP when drunk as a Bonus Action\./);
+    await page.screenshot({ path: join(artifacts, 'sheet-dialog.png') });
+    await page.locator('#sheet-dialog-select').selectOption('tess');
+    assert.match(
+      await page.locator('#sheet-dialog-body').innerText(),
+      /Mara’s traveling companion; seeking safe passage for their caravan\./,
+    );
+    await page.locator('#sheet-dialog-close').click();
+    await page.waitForFunction(() => !document.querySelector('#sheet-dialog').open);
+    await page.locator('#open-sheet-modal').click();
+    await page.locator('#sheet-dialog[open]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#sheet-dialog').open);
 
     await page.locator('#lan-host').click();
     await page.locator('#lan-dialog[open]').waitFor();
