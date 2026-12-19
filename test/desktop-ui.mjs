@@ -756,6 +756,95 @@ The boards creak.
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#sheet-dialog').open);
 
+    // Long transcripts evict far-offscreen turns and preserve total scrollbar height via spacers.
+    await page.evaluate(async () => {
+      const { showCampaign } = await import('./app.js');
+      const snap = await window.table.snapshot();
+      const longTable = Array.from({ length: 30 }, (_, index) => {
+        const n = index + 1;
+        const baseRev = n * 2;
+        return {
+          id: `v-turn-${n}`,
+          characterId: 'mara',
+          speaker: 'Mara',
+          text: `Turn ${n} player action: I check the stone arches along the riverbank.`,
+          revision: baseRev,
+          status: 'completed',
+          messages: [
+            {
+              revision: baseRev + 1,
+              delivery: 'response',
+              text: `Turn ${n} narration: Cold mist rises off the Briar Ford water while distant lanterns sway in the reeds.\n\nThe old masonry creaks beneath your boots as another minute passes.`,
+            },
+          ],
+        };
+      });
+      showCampaign({ ...snap, table: longTable, rollHistory: [] });
+    });
+    await page.locator('#transcript [data-spacer="top"]').waitFor();
+    const bottomMetrics = await page.evaluate(() => {
+      const log = document.getElementById('transcript');
+      const topSpacer = log.querySelector('[data-spacer="top"]');
+      const bottomSpacer = log.querySelector('[data-spacer="bottom"]');
+      return {
+        messageCount: log.querySelectorAll('article.message').length,
+        scrollHeight: log.scrollHeight,
+        clientHeight: log.clientHeight,
+        topSpacerHeight: topSpacer ? topSpacer.getBoundingClientRect().height : 0,
+        hasBottomSpacer: !!bottomSpacer,
+        text: log.innerText,
+      };
+    });
+    assert.ok(
+      bottomMetrics.messageCount > 0 && bottomMetrics.messageCount < 60,
+      `Expected offscreen messages to be evicted at bottom: ${JSON.stringify(bottomMetrics)}`,
+    );
+    assert.ok(bottomMetrics.topSpacerHeight > 0);
+    assert.equal(bottomMetrics.hasBottomSpacer, false);
+    assert.match(bottomMetrics.text, /Turn 30 narration/);
+    assert.doesNotMatch(bottomMetrics.text, /Turn 1 player action/);
+
+    await page.evaluate(() => {
+      const log = document.getElementById('transcript');
+      log.style.scrollBehavior = 'auto';
+      log.scrollTop = 0;
+      log.style.scrollBehavior = '';
+    });
+    await page.locator('#transcript [data-spacer="bottom"]').waitFor();
+    const topMetrics = await page.evaluate(() => {
+      const log = document.getElementById('transcript');
+      const topSpacer = log.querySelector('[data-spacer="top"]');
+      const bottomSpacer = log.querySelector('[data-spacer="bottom"]');
+      return {
+        messageCount: log.querySelectorAll('article.message').length,
+        scrollHeight: log.scrollHeight,
+        topSpacerCount: topSpacer ? 1 : 0,
+        bottomSpacerHeight: bottomSpacer ? bottomSpacer.getBoundingClientRect().height : 0,
+        text: log.innerText,
+      };
+    });
+    assert.ok(
+      topMetrics.messageCount > 0 && topMetrics.messageCount < 60,
+      `Expected offscreen bottom messages to be evicted at top: ${JSON.stringify(topMetrics)}`,
+    );
+    assert.equal(topMetrics.topSpacerCount, 0);
+    assert.ok(topMetrics.bottomSpacerHeight > 0);
+    assert.match(topMetrics.text, /Turn 1 player action/);
+    assert.doesNotMatch(topMetrics.text, /Turn 30 narration/);
+    assert.ok(
+      Math.abs(topMetrics.scrollHeight - bottomMetrics.scrollHeight) <= 2,
+      `Spacer sizing should keep transcript scrollHeight stable (${topMetrics.scrollHeight} vs ${bottomMetrics.scrollHeight})`,
+    );
+    await page.evaluate(async () => {
+      const { showCampaign } = await import('./app.js');
+      showCampaign(await window.table.snapshot());
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('transcript').innerText.includes('boards creak'),
+    );
+    await page.locator('#map-select').selectOption(example.bridgeMap.id);
+    await page.waitForFunction(() => !document.getElementById('map-image').hidden);
+
     await page.locator('#lan-host').click();
     await page.locator('#lan-dialog[open]').waitFor();
     await page.waitForFunction(() => document.querySelector('#lan-qr').naturalWidth > 0);

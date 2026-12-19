@@ -845,9 +845,22 @@ summary {
 }
 #transcript {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   padding: 18px 16px;
   scroll-behavior: smooth;
+  overflow-anchor: none;
+}
+#transcript > * {
+  flex-shrink: 0;
+}
+.transcript-spacer {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
 }
 .conversation-empty {
   text-align: center;
