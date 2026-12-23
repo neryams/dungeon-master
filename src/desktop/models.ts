@@ -274,7 +274,7 @@ async function discoverCodex(executable: string, options: ModelDiscoveryOptions)
       clientInfo: {
         name: 'dungeon_master_model_discovery',
         title: 'Dungeon Master',
-        version: '0.6.0',
+        version: '0.7.0',
       },
     });
     send({ method: 'initialized' });

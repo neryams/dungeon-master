@@ -14,7 +14,7 @@ export function createMcpServer(
   service: CampaignService,
   options: { imageContentOnly?: boolean } = {},
 ): McpServer {
-  const server = new McpServer({ name: 'dungeon-master', version: '0.6.0' });
+  const server = new McpServer({ name: 'dungeon-master', version: '0.7.0' });
   for (const name of Object.keys(inputs) as ToolName[]) {
     const readOnly = [
       'get_action',

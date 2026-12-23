@@ -178,7 +178,7 @@ export class CodexSession implements AgentDriver {
     if (!this.child) {
       this.start();
       await this.request('initialize', {
-        clientInfo: { name: 'dungeon_master', title: 'Dungeon Master', version: '0.6.0' },
+        clientInfo: { name: 'dungeon_master', title: 'Dungeon Master', version: '0.7.0' },
       });
       this.send({ method: 'initialized' });
       if (this.options.local && this.options.modelCatalog) {

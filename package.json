@@ -1,6 +1,6 @@
 {
   "name": "dungeon-master-plugin",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "D&D campaign tools and skills with durable journal-backed memory",
   "type": "module",
   "private": true,

@@ -33,7 +33,7 @@ test('credentials distinguish absent from unreadable and save encrypted owner-on
   assert.equal(await credentials.load(), 'AIza-very-secret-value');
   const persisted = await readFile(file, 'utf8');
   assert.ok(!persisted.includes('AIza-very-secret-value'));
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal((await stat(file)).mode & 0o777, process.platform === 'win32' ? 0o666 : 0o600);
 });
 
 test('credentials replace atomically, restore after reopen, and remove idempotently', async (t) => {

@@ -101,7 +101,10 @@ test(
       false,
       'credential file does not contain plaintext key',
     );
-    assert.equal((await stat(credentialPath)).mode & 0o777, 0o600);
+    assert.equal(
+      (await stat(credentialPath)).mode & 0o777,
+      process.platform === 'win32' ? 0o666 : 0o600,
+    );
 
     await page.locator('#speech-skip').click();
     const invalidSpeech = await page.evaluate(async () => {
