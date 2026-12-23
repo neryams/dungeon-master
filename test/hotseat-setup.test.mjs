@@ -81,6 +81,16 @@ test('beginSetup submits one durable onboarding turn and carries setup-only guid
   assert.equal((await store.read()).state.table[0].id, 'desktop-campaign-setup');
   assert.match(setupPrompt, /Campaign setup contract/);
   assert.match(setupPrompt, /one or two focused questions per turn/);
+  assert.match(setupPrompt, /Treat campaign titles and proper names/);
+  assert.match(setupPrompt, /Treat allowances, tolerances, and ceilings/);
+  assert.match(
+    setupPrompt,
+    /Unless the user explicitly approves creating the complete opening immediately/,
+  );
+  assert.match(
+    setupPrompt,
+    /spoiler-free setting, tone\/magic baseline, and opening storyline pitch/,
+  );
   assert.match(setupPrompt, /readable rendered starting map/);
   assert.match(
     setupPrompt,
@@ -354,6 +364,15 @@ test('established hosted play omits inline creation guidance while retaining gam
     await waitFor(host, (snapshot) => snapshot.stage === 'ready');
     assert.doesNotMatch(gameplayPrompt, /name: create-campaign|Campaign setup contract/);
     assert.match(gameplayPrompt, /name: run-campaign/);
+    assert.match(
+      gameplayPrompt,
+      /anchored in the immediate room, weather, conversation, and action at hand/,
+    );
+    assert.equal(
+      gameplayPrompt.match(/typically 1–3 short paragraphs/g)?.length,
+      1,
+      'storytelling guidance must come from run-campaign without host duplication',
+    );
     assert.match(gameplayPrompt, /name: rules-referee/);
     assert.match(gameplayPrompt, /name: create-map-art/);
   }
